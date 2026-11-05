@@ -149,7 +149,7 @@ export async function postRevokeToBridge ({ circleId, nonce, baseUrl = HERE_BRID
 export async function revokeDevice ({ circleId, nonce, baseUrl } = {}) {
   if (!nonce) throw new Error('revokeDevice: missing nonce')
   const vault = await revokeCap(nonce)
-  let bridge = { ok: false, status: 0, body: { error: 'sin circleId' } }
+  let bridge = { ok: false, status: 0, body: { error: 'missing circleId' } }
   if (circleId) bridge = await postRevokeToBridge({ circleId, nonce, baseUrl })
   return { vault, bridge }
 }
