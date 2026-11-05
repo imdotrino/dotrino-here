@@ -16,21 +16,34 @@
 
 const GEO_HERE_URL = 'https://geo.dotrino.com/here'
 
-/** Bytes → base64url sin padding. */
+/** @typedef {import('../types').OwnTracksConfig} OwnTracksConfig */
+
+/**
+ * Bytes → base64url sin padding.
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
 export function bytesToBase64url (bytes) {
   let bin = ''
   for (const b of bytes) bin += String.fromCharCode(b)
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-/** base64url(JSON) sin padding — formato del PASSWORD (cert) que el bridge parsea. */
+/**
+ * base64url(JSON) sin padding — formato del PASSWORD (cert) que el bridge parsea.
+ * @param {unknown} obj un string va tal cual; lo demás, como JSON
+ * @returns {string}
+ */
 export function base64url (obj) {
   const json = typeof obj === 'string' ? obj : JSON.stringify(obj)
   return bytesToBase64url(new TextEncoder().encode(json))   // UTF-8 seguro
 }
 
 /** base64 ESTÁNDAR (con +/=). OwnTracks decodifica el `inline` con Base64.DEFAULT
- *  (estándar), NO url-safe → el QR/link de import DEBE ir en base64 estándar. */
+ *  (estándar), NO url-safe → el QR/link de import DEBE ir en base64 estándar.
+ * @param {unknown} obj un string va tal cual; lo demás, como JSON
+ * @returns {string}
+ */
 export function base64std (obj) {
   const json = typeof obj === 'string' ? obj : JSON.stringify(obj)
   const bytes = new TextEncoder().encode(json)
@@ -45,14 +58,14 @@ export function base64std (obj) {
  *
  * @param {object} p
  * @param {string} p.circleId   - pubkeyId(owner):slug
- * @param {object} p.cert       - certificado de delegación firmado por el vault
- * @param {object[]} p.chain    - cadena de actas del perfil (sin ella el bridge no puede juzgar el papel)
- * @param {string} p.circleKey  - passphrase de cifrado del círculo (Encryption key)
+ * @param {object} p.cert       - certificado de delegación firmado por el vault (o el de demo)
+ * @param {object[]|null} p.chain - cadena de actas del perfil (sin ella el bridge no puede juzgar el papel)
+ * @param {string|null} p.circleKey - passphrase de cifrado del círculo (Encryption key); null si no va
  * @param {string} p.tid        - Tracker ID (2 chars) del dispositivo
  * @param {string} [p.deviceId] - id del dispositivo (para deviceId de OwnTracks)
- * @returns {object} config OwnTracks (.otrc)
+ * @returns {OwnTracksConfig} config OwnTracks (.otrc)
  */
-export function buildOwnTracksConfig ({ circleId, cert, chain, circleKey, tid, deviceId } = {}) {
+export function buildOwnTracksConfig ({ circleId, cert, chain, circleKey, tid, deviceId }) {
   // El password lleva el PAPEL Y EL ACTA. Antes iba el papel suelto y el bridge lo
   // rechazaba: un papel ya no caduca por reloj, lleva el `seq` del acta con la que se
   // emitió, y para juzgarlo hay que ver esa acta.
@@ -83,6 +96,8 @@ export function buildOwnTracksConfig ({ circleId, cert, chain, circleKey, tid, d
  * Serializa la config como texto de archivo .otrc (JSON). OwnTracks importa
  * tanto .otrc (archivo) como un QR que contenga este mismo JSON / una URL
  * `owntracks:///config?inline=<base64>`.
+ * @param {OwnTracksConfig} config
+ * @returns {string}
  */
 export function toOtrcText (config) {
   return JSON.stringify(config, null, 2)
@@ -94,6 +109,8 @@ export function toOtrcText (config) {
  * El QR lo pinta la pantalla "Generar config" con el componente compartido /
  * la librería `qrcode` (autohosteado, sin servicios de terceros: la config
  * lleva credenciales del usuario y no puede salir a un generador externo).
+ * @param {OwnTracksConfig} config
+ * @returns {string}
  */
 export function toOtrcQrPayload (config) {
   // OwnTracks importa con owntracks:///config?inline=<base64 ESTÁNDAR CRUDO> (lo que
@@ -104,7 +121,11 @@ export function toOtrcQrPayload (config) {
   return `owntracks:///config?inline=${base64std(config)}`
 }
 
-/** Resumen legible (para mostrar bajo el QR sin exponer el cert/clave en claro). */
+/**
+ * Resumen legible (para mostrar bajo el QR sin exponer el cert/clave en claro).
+ * @param {OwnTracksConfig} config
+ * @returns {{ url: string, username: string, tid: string, encrypted: boolean }}
+ */
 export function configSummary (config) {
   return {
     url: config.url,

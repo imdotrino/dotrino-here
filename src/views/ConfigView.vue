@@ -13,12 +13,15 @@ import {
 } from '@/lib/owntracks'
 import { sealerChain } from '@/lib/identity'
 
-const props = defineProps({ t: Object })
+const props = defineProps({
+  t: { type: /** @type {import('vue').PropType<import('@/lib/i18n').Messages>} */ (Object), required: true },
+})
 
 const circles = circlesList   // store reactivo compartido
 const circleId = ref(circles.value[0]?.id || '')
 watch(circles, (list) => { if (!circleId.value && list.length) circleId.value = list[0].id }, { immediate: true })
 const deviceId = ref('')
+/** @type {import('vue').Ref<import('@/types').OwnTracksConfig|null>} */
 const config = ref(null)
 const copied = ref(false)
 
@@ -30,6 +33,7 @@ const summary = computed(() => config.value ? configSummary(config.value) : null
 // Campos copiables para configurar OwnTracks A MANO. El display enmascara el medio
 // de los valores sensibles (cert/clave), pero el botón copia el valor COMPLETO.
 const copiedField = ref('')
+/** @param {string|null} s */
 function maskMiddle (s) { return (!s || s.length <= 18) ? (s || '') : s.slice(0, 8) + '…' + s.slice(-6) }
 const copyFields = computed(() => {
   const c = config.value
@@ -46,6 +50,10 @@ const copyFields = computed(() => {
 // encryption key). owntracks:///config?inline=<base64 estándar url-encoded>.
 const otHref = computed(() => config.value ? toOtrcQrPayload(config.value) : '#')
 
+/**
+ * @param {string} key
+ * @param {string} value
+ */
 async function copyField (key, value) {
   try {
     await navigator.clipboard.writeText(value)
@@ -154,7 +162,7 @@ async function copyPayload () {
         <div class="list-item">
           <div class="sub">{{ t.encrypted }}</div>
           <div class="spacer"></div>
-          <span class="pill" :class="{ ok: summary.encrypted }">{{ summary.encrypted ? t.yes : t.no }}</span>
+          <span class="pill" :class="{ ok: summary?.encrypted }">{{ summary?.encrypted ? t.yes : t.no }}</span>
         </div>
         <!-- La clave del círculo NUNCA se muestra en claro para terceros: solo se
              incrusta en la propia config del dueño; al resto se reparte cifrada. -->

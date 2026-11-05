@@ -1,6 +1,8 @@
 // Bilingüe es/en (CONVENCIONES §9). Español neutro/ecuatoriano: TUTEO (tú),
 // nunca voseo ni argentinismos.
 
+/** @typedef {typeof MESSAGES.es} Messages los textos de un idioma (`en` tiene que tener los mismos) */
+
 export const MESSAGES = {
   es: {
     appName: 'Here',
@@ -157,6 +159,7 @@ export const MESSAGES = {
 const LANG_KEY = 'dotrino.lang'
 const LEGACY_LANG_KEY = 'here:lang'
 
+/** @returns {'es'|'en'} */
 export function detectLang () {
   // Migración única de la preferencia vieja y propia de "here" (borrando la
   // clave para no volver a pisar la del ecosistema): quien ya había elegido

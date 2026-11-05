@@ -9,12 +9,17 @@ import {
   circlesList, saveCircle, deleteCircle, circlesStoreError
 } from '@/lib/circles'
 
-const props = defineProps({ t: Object })
+const props = defineProps({
+  t: { type: /** @type {import('vue').PropType<import('@/lib/i18n').Messages>} */ (Object), required: true },
+})
 
 const circles = circlesList   // store reactivo compartido
 const newName = ref('')
+/** @typedef {import('@/types').Circle} Circle */
+/** @type {import('vue').Ref<string|null>} */
 const selectedId = ref(null)
 const contactsOpen = ref(false)
+/** @type {import('vue').Ref<import('@dotrino/identity').PeerInfo[]>} */
 const contacts = ref([])
 
 const selected = computed(() => circles.value.find(c => c.id === selectedId.value) || null)
@@ -44,6 +49,7 @@ async function createCircle () {
   selectedId.value = id
 }
 
+/** @param {string} id */
 function removeCircle (id) {
   deleteCircle(id)
   if (selectedId.value === id) selectedId.value = null
@@ -54,6 +60,7 @@ function removeCircle (id) {
  * Reparte la clave del círculo a sus miembros CIFRADA (identity.encrypt per
  * destinatario). El cifrado es real; el ENVÍO por transporte queda como punto de
  * extensión dentro de distributeCircleKey (proxy / deep-link). No expone la clave.
+ * @param {Circle} circle
  */
 async function distributeKey (circle) {
   const identity = getIdentity()
@@ -68,6 +75,7 @@ async function distributeKey (circle) {
   } catch (e) { console.warn('[here] distributeCircleKey', e) }
 }
 
+/** @param {Circle} circle */
 async function regenKey (circle) {
   circle.key = generateCircleKey()  // rota la clave
   saveCircle(circle)
@@ -80,6 +88,10 @@ async function openContacts () {
   contactsOpen.value = true
 }
 
+/**
+ * @param {Circle} circle
+ * @param {import('@dotrino/identity').PeerInfo} contact
+ */
 async function addMember (circle, contact) {
   if (circle.members.some(m => m.pubkey === contact.publickey)) return
   circle.members.push({
@@ -87,7 +99,7 @@ async function addMember (circle, contact) {
     // guardamos la clave de cifrado del contacto: con ella se le reparte CIFRADA
     // la clave del círculo (identity.encrypt a su encryptionPubkey).
     encryptionPubkey: contact.encryptionPubkey || null,
-    name: contact.nickname || contact.displayName || '',
+    name: contact.nickname || '',
     tid: ''
   })
   saveCircle(circle)
@@ -95,6 +107,10 @@ async function addMember (circle, contact) {
   await distributeKey(circle)  // reparte la clave CIFRADA al nuevo miembro
 }
 
+/**
+ * @param {Circle} circle
+ * @param {string} pubkey
+ */
 function removeMember (circle, pubkey) {
   circle.members = circle.members.filter(m => m.pubkey !== pubkey)
   saveCircle(circle)
@@ -174,7 +190,7 @@ function removeMember (circle, pubkey) {
             class="list-item selectable" :data-contact="ct.publickey"
             @click="addMember(selected, ct)">
           <div>
-            <div class="title">{{ ct.nickname || ct.displayName || ct.publickey.slice(0, 16) + '…' }}</div>
+            <div class="title">{{ ct.nickname || ct.publickey.slice(0, 16) + '…' }}</div>
             <div class="sub mono">{{ ct.publickey.slice(0, 24) }}…</div>
           </div>
           <div class="spacer"></div>

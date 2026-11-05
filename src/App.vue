@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watchEffect, onMounted } from 'vue'
+import { ref, shallowRef, computed, watchEffect, onMounted } from 'vue'
 import { MESSAGES, detectLang } from '@/lib/i18n'
 import { initIdentity, isIdentityReady } from '@/lib/identity'
 import { loadCircles } from '@/lib/circles'
@@ -22,9 +22,14 @@ const tab = ref('circles')          // 'circles' | 'devices' | 'config'
 const ready = ref(false)
 const hasVault = ref(false)
 
+/** @type {import('vue').Ref<import('@dotrino/topbar').DotrinoTopbar|null>} */
 const topbarRef = ref(null)
-const identityInst = ref(null)
-const reputationInst = ref(null)
+// shallowRef: la instancia de Identity no puede ir envuelta en el Proxy reactivo de un
+// ref() (el puente con el iframe hace postMessage y un Proxy no se puede clonar).
+/** @type {import('vue').ShallowRef<import('@dotrino/identity').Identity|null>} */
+const identityInst = shallowRef(null)
+/** @type {import('vue').ShallowRef<import('@dotrino/reputation').VaultReputation|null>} */
+const reputationInst = shallowRef(null)
 
 // Los pilares se le pasan al topbar por PROPIEDAD JS (no atributo): con ellos
 // arma el provider del perfil (createVaultProfileProvider) él mismo.
@@ -37,6 +42,7 @@ watchEffect(() => {
 
 // El idioma lo manda el topbar (persiste en 'dotrino.lang', compartido con el
 // resto del ecosistema); aquí solo seguimos su evento.
+/** @param {CustomEvent<{ lang?: string }>} e */
 const onLang = (e) => { const l = e?.detail?.lang; if (l === 'es' || l === 'en') lang.value = l }
 
 onMounted(async () => {

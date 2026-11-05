@@ -13,7 +13,9 @@ import {
 } from '@/lib/identity'
 import { circlesList, getCircle, saveCircle } from '@/lib/circles'
 
-const props = defineProps({ t: Object })
+const props = defineProps({
+  t: { type: /** @type {import('vue').PropType<import('@/lib/i18n').Messages>} */ (Object), required: true },
+})
 
 const circles = circlesList   // store reactivo compartido
 const circleId = ref(circles.value[0]?.id || '')
@@ -81,6 +83,10 @@ async function pair () {
   }
 }
 
+/**
+ * @param {import('@/types').Circle} c
+ * @param {import('@/types').CircleDevice} dev
+ */
 async function revoke (c, dev) {
   // Revocación END-TO-END: revoca el cap en el vault Y postea el nonce firmado al
   // bridge (/here/revoke), para que el corte sea inmediato en el canal en vivo y
@@ -91,6 +97,7 @@ async function revoke (c, dev) {
   refresh()
 }
 
+/** @param {number|null} ms */
 function fmtDate (ms) {
   if (!ms) return '—'
   try { return new Date(ms).toLocaleDateString() } catch (_) { return '—' }

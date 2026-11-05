@@ -7,15 +7,19 @@
 import { createVaultReputation } from '@dotrino/reputation'
 import { initIdentity } from './identity'
 
+/** @type {import('@dotrino/reputation').VaultReputation|null} */
 let _rep = null
 
-/** Instancia compartida de reputación (o null si no hay vault). Idempotente. */
+/**
+ * Instancia compartida de reputación (o null si no hay vault). Idempotente.
+ * @returns {Promise<import('@dotrino/reputation').VaultReputation|null>}
+ */
 export async function getReputation () {
   if (_rep) return _rep
   const identity = await initIdentity()
   if (!identity) return null
   try { _rep = createVaultReputation(identity) } catch (e) {
-    console.warn('[here] reputation unreachable:', e && e.message)
+    console.warn('[here] reputation unreachable:', e instanceof Error ? e.message : e)
     _rep = null
   }
   return _rep
