@@ -51,11 +51,17 @@ export interface SealedContent {
   ct: string
 }
 
-/** Entrada del hilo `here.circles` del almacén: la clave va sellada. */
+/** Un dispositivo tal como se guarda: su clave privada y su permiso van sellados. */
+export type StoredDevice = Omit<CircleDevice, 'devicePrivateJwk' | 'cert'> & {
+  devicePrivateJwk: SealedContent
+  cert: SealedContent | null
+}
+
+/** Entrada del hilo `here.circles` del almacén: todo lo secreto va sellado. */
 export interface CircleEntry {
   id: string
   ts: number
-  circle: Omit<Circle, 'key'> & { key: SealedContent | null }
+  circle: Omit<Circle, 'key' | 'devices'> & { key: SealedContent | null, devices: StoredDevice[] }
 }
 
 /** Config de OwnTracks (modo HTTP) que se entrega como QR / .otrc. */

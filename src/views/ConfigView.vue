@@ -7,6 +7,7 @@
 // del circleId, el cert firmado por el vault y la clave del círculo, y la pinta.
 import { ref, computed, watch } from 'vue'
 import '@dotrino/qr'
+import { qrSvg } from '@dotrino/qr/svg'
 import { circlesList } from '@/lib/circles'
 import {
   buildOwnTracksConfig, toOtrcText, toOtrcQrPayload, configSummary
@@ -49,6 +50,13 @@ const copyFields = computed(() => {
 // Deep-link tappable: en el MISMO teléfono abre OwnTracks e importa la config (incl. la
 // encryption key). owntracks:///config?inline=<base64 estándar url-encoded>.
 const otHref = computed(() => config.value ? toOtrcQrPayload(config.value) : '#')
+// Con un permiso firmado de verdad, la config lleva también el acta y pasa de lo que
+// cabe en un QR (unos 2 KB). Entonces no se pinta el QR: se dice, y quedan el enlace y
+// el archivo .otrc, que no tienen tope.
+const qrFits = computed(() => {
+  if (!config.value) return false
+  try { qrSvg(otHref.value, { ecc: 'M' }); return true } catch (_) { return false }
+})
 
 /**
  * @param {string} key
@@ -143,9 +151,10 @@ async function copyPayload () {
     </div>
 
     <div v-else class="card">
-      <div class="qr-wrap">
+      <div v-if="qrFits" class="qr-wrap">
         <dotrino-qr :value="otHref" size="256" ecc="M" data-testid="config-qr"></dotrino-qr>
       </div>
+      <p v-else class="banner warn" role="status" data-testid="config-qr-too-big">{{ t.qrTooBig }}</p>
 
       <div class="stack" style="margin-top:14px">
         <!-- Valores para configurar OwnTracks a mano, cada uno con botón de copiar. -->

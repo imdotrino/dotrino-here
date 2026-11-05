@@ -3,7 +3,7 @@
 // vault. ESQUELETO: la persistencia real (store) y el reparto cifrado de la
 // clave del círculo quedan como TODO.
 import { ref, computed } from 'vue'
-import { listVaultContacts, getMyPubkey, getIdentity } from '@/lib/identity'
+import { listVaultContacts, getMyPubkey, getIdentity, initIdentity } from '@/lib/identity'
 import {
   slugify, deriveCircleId, generateCircleKey, distributeCircleKey,
   circlesList, saveCircle, deleteCircle, circlesStoreError
@@ -29,6 +29,9 @@ function refresh () { /* store reactivo: no hace falta refrescar manualmente */ 
 async function createCircle () {
   const name = newName.value.trim()
   if (!name) return
+  // Si la identidad aún está conectando, se espera: el circleId se liga a ella, y
+  // crearlo antes lo dejaría como `demo:` para siempre.
+  await initIdentity()
   const owner = getMyPubkey()
   const slug = slugify(name)
   // Sin vault → owner desconocido: usamos un placeholder local (modo demo). El
@@ -38,12 +41,12 @@ async function createCircle () {
   const circle = {
     id, slug, name,
     ownerPubkey: ownerKey,
-    key: generateCircleKey(),     // TODO(cifrado): no guardar en claro; cifrar al vault
+    key: generateCircleKey(),     // se guarda sellada (circle-entry.js)
     members: [],
     devices: [],
     createdAt: Date.now()
   }
-  saveCircle(circle)              // TODO(store): persistir en store.dotrino.com
+  saveCircle(circle)
   newName.value = ''
   refresh()
   selectedId.value = id

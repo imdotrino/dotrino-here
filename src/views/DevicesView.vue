@@ -5,11 +5,11 @@
 //      → el VAULT firma el cap. El bridge exige pubkeyId(cert.iss)===owner del
 //        círculo + scope publish + scope read:<circleId>.
 //
-// ESQUELETO: no hay lógica de servidor. El cap firmado y la device key se
-// guardan (TODO store) para que la pantalla "Generar config" arme el .otrc.
+// El cap firmado y la device key se guardan en el almacén del perfil, sellados,
+// para que la pantalla "Generar config" arme el .otrc.
 import { ref, computed, watch } from 'vue'
 import {
-  newDeviceKey, signCapForDevice, revokeDevice, pubkeyId, isIdentityReady
+  newDeviceKey, signCapForDevice, revokeDevice, pubkeyId, isIdentityReady, initIdentity
 } from '@/lib/identity'
 import { circlesList, getCircle, saveCircle } from '@/lib/circles'
 
@@ -46,7 +46,8 @@ async function pair () {
     // 2) scope: publicar + leer ESTE círculo
     const scope = ['geo:publish', `geo:read:${c.id}`]
 
-    // 3) el vault firma el cap (si hay identidad). En demo, sin firma.
+    // 3) el vault firma el cap (si hay identidad; si aún conecta, se espera). En demo, sin firma.
+    await initIdentity()
     let cert = null
     if (isIdentityReady()) {
       const res = await signCapForDevice({
@@ -62,9 +63,8 @@ async function pair () {
       deviceId: device.deviceId,
       label: label.value.trim() || device.deviceId.slice(0, 8),
       tid: tid.value.trim().slice(0, 2),
-      // device.publicJwk va para verificación; la privateJwk se entrega a OwnTracks
-      // vía la config (es la clave que firma sus publicaciones). TODO(store): guardar
-      // privateJwk cifrada al vault, no en claro.
+      // La privada y el permiso se guardan SELLADOS con la llave de la cuenta
+      // (circle-entry.js); solo viven abiertos en memoria.
       devicePublickey: device.publickey,
       devicePrivateJwk: device.privateJwk,
       scope,
@@ -74,7 +74,7 @@ async function pair () {
       createdAt: Date.now()
     }
     c.devices = [...(c.devices || []), entry]
-    saveCircle(c)                   // TODO(store): persistir
+    saveCircle(c)
     label.value = ''
     tid.value = ''
     refresh()

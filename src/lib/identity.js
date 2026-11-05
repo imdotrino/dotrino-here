@@ -18,21 +18,25 @@ import { makeDeviceKey, pubkeyId } from '@dotrino/identity/capabilities'
 let identity = null
 /** @type {string|null} */
 let myPubkey = null
+/** @type {Promise<Identity|null>|null} */
+let identityPromise = null
 
 /**
  * Conecta al vault (iframe id.dotrino.com). Idempotente.
  * @returns {Promise<Identity|null>} null si el vault no responde (modo demo)
  */
-export async function initIdentity () {
-  if (identity) return identity
-  try {
-    identity = await Identity.connect()
-    myPubkey = identity.me?.publickey || null
-  } catch (e) {
-    console.warn('[here] vault unreachable; standalone mode:', e instanceof Error ? e.message : e)
-    identity = null
+export function initIdentity () {
+  // Una sola conexión aunque la pidan varios a la vez (App al montar, y crear un
+  // círculo o emparejar antes de que termine): todos esperan la misma.
+  if (!identityPromise) {
+    identityPromise = Identity.connect()
+      .then((id) => { identity = id; myPubkey = id.me?.publickey || null; return /** @type {Identity|null} */ (id) })
+      .catch((e) => {
+        console.warn('[here] vault unreachable; standalone mode:', e instanceof Error ? e.message : e)
+        return null
+      })
   }
-  return identity
+  return identityPromise
 }
 
 /** @returns {Identity|null} */

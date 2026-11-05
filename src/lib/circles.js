@@ -19,6 +19,7 @@ import { pubkeyId } from '@dotrino/identity/capabilities'
 import { Store } from '@dotrino/store'
 import { bytesToBase64url } from './owntracks.js'
 import { initIdentity } from './identity.js'
+import { toEntry, fromEntry } from './circle-entry.js'
 
 /** @typedef {import('../types').Circle} Circle */
 /** @typedef {import('../types').CircleEntry} CircleEntry */
@@ -165,9 +166,10 @@ export async function distributeCircleKey ({ circleKey, members, identity, deliv
 // círculo EN CLARO: sin respaldo en la bóveda y fuera del perfil. Ahora:
 //  · cada círculo es una entrada del hilo `here.circles` de @dotrino/store, atado al
 //    perfil (y respaldado en la bóveda si hay una);
-//  · la clave del círculo va SELLADA con la llave de la cuenta (`sealContent`): la abren
-//    todos los aparatos del acta, y la bóveda la vuelve a cerrar si la llave rota;
-//  · la primera vez se traen los de localStorage (sin borrarlos);
+//  · la clave del círculo, y la clave privada y el permiso de cada dispositivo, van
+//    SELLADOS con la llave de la cuenta (`sealContent`, ver circle-entry.js): los abren
+//    todos los aparatos del acta, y la bóveda los vuelve a cerrar si la llave rota;
+//  · la primera vez se traen los de localStorage, y esa copia en claro se borra;
 //  · si el almacén no abre, se DICE (`circlesStoreError`), no se sigue en silencio.
 
 
@@ -204,50 +206,35 @@ function openStore () {
 }
 
 /**
- * Copia sin el Proxy reactivo (se manda por postMessage).
- * @template T
- * @param {T} v
- * @returns {T}
- */
-const plain = (v) => JSON.parse(JSON.stringify(v))
-
-/**
- * @param {Identity} identity
- * @param {Circle} circle
- * @returns {Promise<CircleEntry>}
- */
-async function toEntry (identity, circle) {
-  const { key, ...rest } = plain(circle)
-  return { id: circle.id, ts: Date.now(), circle: { ...rest, key: key ? await identity.sealContent(String(key)) : null } }
-}
-
-/**
- * @param {Identity} identity
- * @param {CircleEntry} e
- * @returns {Promise<Circle>}
- */
-async function fromEntry (identity, e) {
-  const c = e.circle
-  return { ...c, key: c.key ? await identity.openContent(c.key) : null }
-}
-
-/**
- * Trae al almacén, una vez, los círculos que había en localStorage (no los borra).
+ * Trae al almacén, una vez, los círculos que había en localStorage, y después BORRA
+ * esa copia: llevaba en claro la clave del círculo y la privada de cada dispositivo, y
+ * en el almacén ya están selladas. Si ya se importaron antes (versiones que no
+ * borraban), se borra ahora.
  * @param {Identity} identity
  * @param {Store} store
  */
 async function importLegacy (identity, store) {
   /** @type {string|null} */
   let raw = null
-  try { if (localStorage.getItem(LS_IMPORTED)) return; raw = localStorage.getItem(LS_LEGACY) } catch (_) { return }
-  /** @type {Record<string, Circle|null>} */
-  let legacy = {}
-  try { legacy = JSON.parse(raw || '{}') || {} } catch (_) { legacy = {} }
-  const ya = new Set((await store.listThread(THREAD)).map((e) => e.id))
-  for (const c of Object.values(legacy)) {
-    if (c && c.id && !ya.has(c.id)) await store.appendMessage(THREAD, await toEntry(identity, c))
+  /** @type {string|null} */
+  let imported = null
+  try { imported = localStorage.getItem(LS_IMPORTED); raw = localStorage.getItem(LS_LEGACY) } catch (_) { return }
+  if (raw == null) return
+  if (!imported) {
+    /** @type {Record<string, Circle|null>} */
+    let legacy
+    try { legacy = JSON.parse(raw) || {} } catch (e) {
+      // Ilegible: no se importa ni se borra (se dice, por si hay que rescatarlo a mano).
+      console.error('[here] legacy circles unreadable; left in localStorage:', e)
+      return
+    }
+    const ya = new Set((await store.listThread(THREAD)).map((e) => e.id))
+    for (const c of Object.values(legacy)) {
+      if (c && c.id && !ya.has(c.id)) await store.appendMessage(THREAD, await toEntry(identity, c))
+    }
+    localStorage.setItem(LS_IMPORTED, String(Date.now()))
   }
-  localStorage.setItem(LS_IMPORTED, String(Date.now()))
+  localStorage.removeItem(LS_LEGACY)
 }
 
 /**
@@ -259,8 +246,17 @@ export async function loadCircles () {
     const { identity, store } = await openStore()
     await importLegacy(identity, store)
     const entries = await store.listThread(THREAD)
-    for (const k of Object.keys(_map)) delete _map[k]
-    for (const e of /** @type {CircleEntry[]} */ (entries)) if (e && e.circle) _map[e.id] = await fromEntry(identity, e)
+    for (const e of /** @type {CircleEntry[]} */ (entries)) {
+      if (!e || !e.circle) continue
+      const { circle, legacy } = await fromEntry(identity, e)
+      // Lo que ya está en memoria se creó o cambió mientras se cargaba (y se está
+      // guardando): es más nuevo que lo leído, así que no se pisa. Borrar el mapa
+      // aquí hacía desaparecer el círculo recién creado.
+      if (!(e.id in _map)) _map[e.id] = circle
+      // MIGRACIÓN (caduca 2026-12-15, circle-entry.js): lo que estaba en claro se
+      // vuelve a guardar sellado ahora mismo.
+      if (legacy) await store.appendMessage(THREAD, await toEntry(identity, circle))
+    }
     circlesStoreError.value = null
   } catch (e) {
     console.error('[here] circles store unavailable:', e)

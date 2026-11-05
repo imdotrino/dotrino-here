@@ -3,35 +3,30 @@ import { test, expect } from '@playwright/test'
 // ── E2E REAL de "here" (configurador de OwnTracks) ───────────────────────────
 //
 // Corre contra el dev server de Vite (ver playwright.config.js) en un Chromium
-// de verdad. NO mockea nada: el vault id.dotrino.com se carga en un iframe y,
-// sin sesión, la app cae a modo DEMO (getMyPubkey null → circleId 'demo:<slug>').
-// Los tests TOLERAN el modo demo: no asumen vault, no asumen el prefijo del id,
-// y aceptan tanto la firma real como "sin firma (demo)".
+// de verdad. NO mockea nada: la identidad id.dotrino.com se carga en un iframe y,
+// sin bóveda, este navegador hace de bóveda (circleId = pubkeyId:<slug>). Si la
+// identidad no responde, la app cae a modo DEMO (circleId 'demo:<slug>'); los tests
+// aceptan los dos casos.
 //
 // Estos tests EJERCITAN los flujos CORE de verdad (crear círculo + persistencia,
 // parear dispositivo + persistencia, generar config con QR/summary, guía de
 // OwnTracks, arranque en demo). Si esos flujos se rompen, los tests FALLAN — no
 // son triviales.
 //
-// IMPORTANTE sobre reactividad entre vistas: las tabs usan v-show (todas las
-// vistas quedan montadas), pero DevicesView/ConfigView leen un snapshot
-// `ref(listCircles())` en su mount. Por eso, tras crear un círculo en la pestaña
-// Círculos, RECARGAMOS antes de operar en Dispositivos/Config: el reload remonta
-// las vistas y los selects ven el círculo recién creado desde localStorage. Esto
-// además prueba la persistencia, que es justo lo que el usuario reportó roto.
-
-const LS_KEY = 'here:circles'
+// Persistencia: los círculos viven en el almacén del perfil (@dotrino/store, con la
+// identidad del navegador; sin bóveda aparte). Ya no en localStorage, así que la
+// persistencia se comprueba como la ve el usuario: RECARGANDO y viendo que sigue.
+// Cada test corre en un contexto de navegador nuevo, con su almacén vacío.
 
 /** Limpia el estado local de "here" para arrancar de cero en cada test. */
 async function resetApp (page) {
   await page.goto('/')
-  await page.evaluate((key) => {
-    localStorage.removeItem(key)
+  await page.evaluate(() => {
     // Forzamos español para que las aserciones por texto sean estables. La clave
     // es la del ecosistema ('dotrino.lang'): la persiste <dotrino-topbar>, que
     // es ahora el dueño del idioma (la vieja 'here:lang' solo se migra una vez).
     localStorage.setItem('dotrino.lang', 'es')
-  }, LS_KEY)
+  })
   await page.reload()
   // La app está lista cuando la barra de tabs está montada.
   await expect(page.getByTestId('tab-circles')).toBeVisible()
@@ -129,11 +124,6 @@ test.describe('here — flujos core', () => {
     await expect(keyEl).toBeVisible()
     await expect(keyEl).not.toBeEmpty()
 
-    // Persiste en localStorage 'here:circles'.
-    const stored = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '{}'), LS_KEY)
-    expect(Object.keys(stored)).toContain(id)
-    expect(stored[id].name).toBe(name)
-
     // RECARGA: el círculo SIGUE (no se evapora).
     await page.reload()
     await page.getByTestId('tab-circles').click()
@@ -171,13 +161,6 @@ test.describe('here — flujos core', () => {
     await expect(deviceRow.first()).toContainText('Telefono de Ana')
     await expect(deviceRow.first()).toContainText('AN')
 
-    // Persistió en localStorage: el círculo ahora tiene 1 device.
-    const stored = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '{}'), LS_KEY)
-    expect(stored[id], 'el círculo debe seguir en el store').toBeTruthy()
-    expect(stored[id].devices.length).toBe(1)
-    expect(stored[id].devices[0].label).toBe('Telefono de Ana')
-    expect(stored[id].devices[0].tid).toBe('AN')
-
     // RECARGA: el dispositivo SIGUE.
     await page.reload()
     await page.getByTestId('tab-devices').click()
@@ -189,7 +172,7 @@ test.describe('here — flujos core', () => {
 
   // (4) Generar config → el QR (canvas) se renderiza + el summary.
   //     Encadena crear círculo → parear dispositivo → generar config.
-  test('genera la config: pinta el QR (canvas) y muestra el summary', async ({ page }) => {
+  test('genera la config: QR (o aviso si no cabe) y el summary', async ({ page }) => {
     const circleName = 'Viaje E2E'
     const id = await createCircle(page, circleName)
 
@@ -220,15 +203,24 @@ test.describe('here — flujos core', () => {
     await expect(genBtn).toBeEnabled()
     await genBtn.click()
 
-    // El QR lo pinta <dotrino-qr> (@dotrino/qr) con el payload de la config: tiene
-    // que llevar el valor y haber dibujado módulos en su SVG.
-    const qr = page.getByTestId('config-qr')
-    await expect(qr).toBeVisible()
-    const drawn = await qr.evaluate((el) => {
-      const svg = el.shadowRoot && el.shadowRoot.querySelector('svg')
-      return !!el.getAttribute('value') && !!svg && svg.querySelectorAll('g rect').length > 0
-    })
-    expect(drawn, 'el QR debe pintarse con la config (no vacío)').toBe(true)
+    // Con identidad, el permiso va firmado y con el acta: la config no cabe en un QR
+    // y la app lo DICE (quedan el enlace y el .otrc). Sin identidad (circleId
+    // 'demo:'), el permiso es el de prueba y el QR se pinta.
+    if (id.startsWith('demo:')) {
+      // <dotrino-qr> (@dotrino/qr): tiene que llevar el valor y haber dibujado módulos.
+      const qr = page.getByTestId('config-qr')
+      await expect(qr).toBeVisible()
+      const drawn = await qr.evaluate((el) => {
+        const svg = el.shadowRoot && el.shadowRoot.querySelector('svg')
+        return !!el.getAttribute('value') && !!svg && svg.querySelectorAll('g rect').length > 0
+      })
+      expect(drawn, 'el QR debe pintarse con la config (no vacío)').toBe(true)
+    } else {
+      await expect(page.getByTestId('config-qr-too-big')).toBeVisible()
+      await expect(page.getByTestId('config-qr')).toHaveCount(0)
+      // El enlace para el mismo teléfono lleva la config completa.
+      await expect(page.getByTestId('open-owntracks')).toHaveAttribute('href', /^owntracks:\/\/\/config\?inline=/)
+    }
 
     // El summary aparece: URL del bridge + usuario = circleId. configSummary.
     // Scope a elementos VISIBLES: el circleId/URL también aparecen en otras vistas
@@ -245,6 +237,39 @@ test.describe('here — flujos core', () => {
     // Descargar .otrc y copiar enlace están disponibles tras generar.
     await expect(page.getByTestId('download-otrc')).toBeVisible()
     await expect(page.getByTestId('copy-payload')).toBeVisible()
+  })
+
+  // (7) Los círculos de la versión vieja (localStorage, en claro) se traen al almacén
+  //     y la copia en claro se BORRA: llevaba la clave del círculo y la privada del
+  //     dispositivo sin sellar.
+  test('trae los círculos viejos de localStorage y borra la copia en claro', async ({ page }) => {
+    const legacy = {
+      'demo:viejo': {
+        id: 'demo:viejo', slug: 'viejo', name: 'Viejo E2E', ownerPubkey: 'demo-owner', key: 'CLAVE-VIEJA',
+        members: [],
+        devices: [{
+          deviceId: 'dev-viejo', label: 'Movil viejo', tid: 'MV', devicePublickey: '{}',
+          devicePrivateJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' },
+          scope: ['geo:publish'], cert: null, capNonce: null, exp: null, createdAt: 1
+        }],
+        createdAt: 1
+      }
+    }
+    await page.evaluate((v) => {
+      localStorage.removeItem('here:circles:imported')
+      localStorage.setItem('here:circles', JSON.stringify(v))
+    }, legacy)
+    await page.reload()
+    const card = page.locator('[data-circle-id="demo:viejo"]')
+    await expect(card).toContainText('Viejo E2E')
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('here:circles'))).toBeNull()
+
+    // Sigue tras recargar (ya sale del almacén) y con su dispositivo.
+    await page.reload()
+    await expect(page.locator('[data-circle-id="demo:viejo"]')).toContainText('Viejo E2E')
+    await page.getByTestId('tab-devices').click()
+    await page.getByTestId('device-circle').selectOption('demo:viejo')
+    await expect(page.locator('[data-device-id="dev-viejo"]')).toContainText('Movil viejo')
   })
 
   // (5) La guía de OwnTracks visible: contenido real, no un placeholder vacío.
