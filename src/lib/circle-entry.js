@@ -18,15 +18,6 @@
 /** @typedef {Pick<import('@dotrino/identity').Identity, 'sealContent' | 'openContent'>} Sealer */
 
 /**
- * MIGRACIÓN DECLARADA — CADUCA EL 2026-12-15.
- * Hasta el 2026-11-05 la clave privada y el permiso de cada dispositivo se guardaban
- * en claro. `fromEntry` todavía los lee así (y avisa con `legacy: true` para que se
- * vuelvan a guardar sellados). Pasada esta fecha se quita la rama de lectura en claro:
- * lo que no esté sellado se rechaza. tests/unit/circle-entry.test.js falla al caducar.
- */
-export const LEGACY_PLAIN_DEVICE_UNTIL = '2026-12-15'
-
-/**
  * @param {unknown} v
  * @returns {v is SealedContent}
  */
@@ -57,33 +48,21 @@ async function sealDevice (identity, d) {
 }
 
 /**
+ * Abre un dispositivo guardado. Lo que no esté sellado se rechaza (la lectura en claro de
+ * las entradas anteriores al 2026-11-05 caducó el 2026-12-15).
  * @param {Sealer} identity
- * @param {StoredDevice | CircleDevice} d
- * @returns {Promise<{ device: CircleDevice, legacy: boolean }>}
+ * @param {StoredDevice} d
+ * @returns {Promise<CircleDevice>}
  */
 async function openDevice (identity, d) {
-  const sealedKey = isSealed(d.devicePrivateJwk)
-  const sealedCert = d.cert == null || isSealed(d.cert)
-  if (sealedKey && sealedCert) {
-    return {
-      device: {
-        ...d,
-        devicePrivateJwk: JSON.parse(await identity.openContent(/** @type {SealedContent} */ (d.devicePrivateJwk))),
-        cert: d.cert ? JSON.parse(await identity.openContent(/** @type {SealedContent} */ (d.cert))) : null
-      },
-      legacy: false
-    }
+  if (!isSealed(d.devicePrivateJwk) || (d.cert != null && !isSealed(d.cert))) {
+    throw Object.assign(new Error(`circle device ${d.deviceId}: unsealed secrets`), { code: 'unsealed-device' })
   }
-  // MIGRACIÓN (caduca LEGACY_PLAIN_DEVICE_UNTIL): entrada guardada en claro. Se lee una
-  // vez y quien llama la vuelve a guardar sellada. Mezclas (una parte sellada y otra no)
-  // no las escribió nunca ninguna versión: se rechazan.
-  if (Date.now() >= Date.parse(LEGACY_PLAIN_DEVICE_UNTIL)) {
-    throw Object.assign(new Error(`circle device ${d.deviceId}: unsealed secrets after migration deadline`), { code: 'unsealed-device' })
+  return {
+    ...d,
+    devicePrivateJwk: JSON.parse(await identity.openContent(d.devicePrivateJwk)),
+    cert: d.cert ? JSON.parse(await identity.openContent(d.cert)) : null
   }
-  if (sealedKey || (d.cert != null && isSealed(d.cert))) {
-    throw Object.assign(new Error(`circle device ${d.deviceId}: partially sealed`), { code: 'unsealed-device' })
-  }
-  return { device: /** @type {CircleDevice} */ (d), legacy: true }
 }
 
 /**
@@ -105,27 +84,18 @@ export async function toEntry (identity, circle) {
 }
 
 /**
- * Entrada del almacén → círculo abierto (solo en memoria). `legacy` = había algo en
- * claro y hay que volver a guardarla.
+ * Entrada del almacén → círculo abierto (solo en memoria).
  * @param {Sealer} identity
  * @param {CircleEntry} e
- * @returns {Promise<{ circle: Circle, legacy: boolean }>}
+ * @returns {Promise<Circle>}
  */
 export async function fromEntry (identity, e) {
   const c = e.circle
   if (c.key != null && !isSealed(c.key)) {
     throw Object.assign(new Error(`circle ${e.id}: unsealed circle key`), { code: 'unsealed-key' })
   }
-  let legacy = false
   /** @type {CircleDevice[]} */
   const devices = []
-  for (const d of c.devices || []) {
-    const r = await openDevice(identity, d)
-    devices.push(r.device)
-    legacy = legacy || r.legacy
-  }
-  return {
-    circle: { ...c, devices, key: c.key ? await identity.openContent(c.key) : null },
-    legacy
-  }
+  for (const d of c.devices || []) devices.push(await openDevice(identity, d))
+  return { ...c, devices, key: c.key ? await identity.openContent(c.key) : null }
 }

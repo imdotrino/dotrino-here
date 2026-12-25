@@ -31,8 +31,9 @@ export interface CircleDevice {
 
 /** Un círculo, con la clave ya abierta (solo en memoria). */
 export interface Circle {
-  /** pubkeyId(dueño) + ':' + slug, o `demo:<slug>` sin vault */
+  /** pubkeyId(dueño) + ':' + identificador al azar, o `demo:<identificador>` sin vault */
   id: string
+  /** el nombre en ASCII; solo se usa en el aparato */
   slug: string
   name: string
   ownerPubkey: string

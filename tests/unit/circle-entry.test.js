@@ -1,7 +1,7 @@
 // Lo que "here" guarda en el almacén: nada secreto en claro.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { toEntry, fromEntry, isSealed, LEGACY_PLAIN_DEVICE_UNTIL } from '../../src/lib/circle-entry.js'
+import { toEntry, fromEntry, isSealed } from '../../src/lib/circle-entry.js'
 
 // Sustituto de la identidad: sella de forma reconocible y cuenta lo que abre.
 function fakeIdentity () {
@@ -44,8 +44,7 @@ test('toEntry sella la clave del círculo, la privada y el permiso de cada dispo
 
 test('fromEntry abre lo sellado y devuelve el círculo igual', async () => {
   const id = fakeIdentity()
-  const { circle: c, legacy } = await fromEntry(id, await toEntry(id, circle()))
-  assert.equal(legacy, false)
+  const c = await fromEntry(id, await toEntry(id, circle()))
   assert.equal(c.key, 'CIRCLE-KEY')
   assert.deepEqual(c.devices[0].devicePrivateJwk, PRIV)
   assert.deepEqual(c.devices[0].cert, CERT)
@@ -56,27 +55,24 @@ test('dispositivo en demo (sin permiso) se guarda y se abre', async () => {
   const c0 = circle(); c0.devices[0].cert = null
   const e = await toEntry(id, c0)
   assert.equal(e.circle.devices[0].cert, null)
-  const { circle: c } = await fromEntry(id, e)
+  const c = await fromEntry(id, e)
   assert.equal(c.devices[0].cert, null)
 })
 
-test(`MIGRACIÓN: una entrada vieja en claro se lee y se marca para volver a sellarla (hasta ${LEGACY_PLAIN_DEVICE_UNTIL})`, async () => {
-  const id = fakeIdentity()
-  const old = await toEntry(id, circle())
-  old.circle.devices = circle().devices   // como la guardaba la versión anterior
-  const { circle: c, legacy } = await fromEntry(id, old)
-  assert.equal(legacy, true)
-  assert.deepEqual(c.devices[0].devicePrivateJwk, PRIV)
-  // Y vuelta a guardar, ya no queda nada en claro.
-  assert.ok(!JSON.stringify(await toEntry(id, c)).includes('SECRET-D'))
-})
-
-test('MIGRACIÓN: pasada la fecha, lo que esté en claro se rechaza', async (t) => {
+test('un dispositivo guardado en claro se rechaza', async () => {
   const id = fakeIdentity()
   const old = await toEntry(id, circle())
   old.circle.devices = circle().devices
-  t.mock.method(Date, 'now', () => Date.parse(LEGACY_PLAIN_DEVICE_UNTIL))
   await assert.rejects(fromEntry(id, old), { code: 'unsealed-device' })
+})
+
+test('un dispositivo sellado a medias se rechaza', async () => {
+  const id = fakeIdentity()
+  for (const field of ['devicePrivateJwk', 'cert']) {
+    const e = await toEntry(id, circle())
+    e.circle.devices[0][field] = circle().devices[0][field]
+    await assert.rejects(fromEntry(id, e), { code: 'unsealed-device' })
+  }
 })
 
 test('una clave de círculo en claro se rechaza (nunca hubo migración para eso)', async () => {
@@ -84,9 +80,4 @@ test('una clave de círculo en claro se rechaza (nunca hubo migración para eso)
   const e = await toEntry(id, circle())
   e.circle.key = 'CIRCLE-KEY'
   await assert.rejects(fromEntry(id, e), { code: 'unsealed-key' })
-})
-
-test(`la migración en claro caduca el ${LEGACY_PLAIN_DEVICE_UNTIL}: quita la rama de lectura en claro de circle-entry.js`, () => {
-  assert.ok(Date.now() < Date.parse(LEGACY_PLAIN_DEVICE_UNTIL),
-    'caducó la migración de dispositivos en claro: borra esa rama de openDevice y esta prueba')
 })

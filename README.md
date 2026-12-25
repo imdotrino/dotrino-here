@@ -2,134 +2,90 @@
 
 > **Parte del ecosistema [Dotrino](https://dotrino.com).** Dotrino es un ecosistema de aplicaciones centradas en la privacidad de los datos: tu información es tuya, y las decisiones sobre ella también — qué compartes, con quién, cuándo y por qué. Sin anuncios, sin cookies, sin rastreo de datos, sin vender tu identidad a nadie.
 
-**`here.dotrino.com`** es el **configurador** del pilar **geo** del ecosistema
-[Dotrino](https://dotrino.com/): arma **círculos** privados de ubicación,
-emite **permisos firmados por dispositivo** (caps) y genera la **config de
-OwnTracks** lista para escanear por QR / importar como `.otrc`.
+**[`here.dotrino.com`](https://here.dotrino.com/)** arma **círculos** privados de ubicación,
+emite un **permiso firmado por dispositivo** y genera la **config de OwnTracks** (enlace,
+archivo `.otrc` o QR). Después no hace falta tenerla abierta: OwnTracks publica solo en
+segundo plano y pinta el mapa.
 
-> *Tu información, en tu servidor, bajo tus reglas.* La ubicación viaja **cifrada
-> de extremo a extremo** entre los miembros del círculo; el servidor (bridge) solo
-> ve ciphertext opaco y un agrupamiento por círculo, **nunca** dónde estás.
+Uso: [wiki.dotrino.com/apps/here](https://wiki.dotrino.com/apps/here/).
 
-OwnTracks (background) y el **bridge** de geo corren solos, **cerrados y
-cifrados**; **"here" no necesita estar abierto**. El **mapa lo pone OwnTracks**.
-Esta app es **config-only** (puede estar cerrada / privada).
+## Pantallas
 
-## Qué hace (y qué NO hace)
+1. **Círculos** — crear, borrar y agregar miembros desde los contactos de la identidad.
+   Cada círculo tiene una clave simétrica: la *Encryption key* de OwnTracks.
+2. **Dispositivos** — emparejar un teléfono o tablet: `makeDeviceKey()` crea su sub-clave y
+   `signDelegation(devicePublickey, ['geo:publish', 'geo:read:<circleId>'])` firma su permiso.
+   Revocar lo retira en la bóveda y avisa al bridge (`POST /here/revoke`, firmado).
+3. **Generar config** — config de OwnTracks en modo HTTP. Con un permiso firmado lleva también
+   el acta y no cabe en un QR: la app lo dice y quedan el enlace «Abrir en OwnTracks» y el
+   `.otrc`. El QR sale cuando la config cabe (p. ej. en modo demostración).
 
-`here` **solo configura**. Tres pantallas (esqueleto de UI, sin lógica de
-servidor en este scaffold):
+Al pie de «Generar config» están la versión y el protocolo de la app (`@dotrino/compat`).
 
-1. **Círculos** — listar / crear círculos; agregar miembros desde los
-   **contactos del vault** (`id.dotrino.com`). Cada círculo tiene una **clave
-   simétrica** (la *Encryption key* de OwnTracks) que solo conocen sus miembros.
-2. **Dispositivos** — **parear** un teléfono/tablet:
-   `makeDeviceKey()` (sub-clave del dispositivo; la maestra nunca la ve) +
-   `signDelegation(devicePublickey, ['geo:publish', 'geo:read:<circleId>'])`
-   firmado por el **vault**. Caducidad + revocación.
-3. **Generar config** — compone la config de OwnTracks (modo HTTP) y la muestra
-   como **QR** (autohosteado, sin servicios de terceros) + archivo **`.otrc`**.
+Sin identidad la app funciona en modo demostración: el permiso no va firmado y el bridge lo
+rechaza.
 
-**NO** implementa el **bridge** ni el **server** (eso vive en
-`dotrino-geo`, ruta `POST /here`, cerrado y aditivo). `here` no llama al
-servidor: solo arma credenciales y la config; OwnTracks publica solo.
+## Contrato con el bridge
 
-## Arquitectura / contrato
+El bridge vive en [`dotrino-geo`](https://github.com/imdotrino/dotrino-geo) (`POST /here`).
 
 ```
-circleId = pubkeyId(ownerMasterPubkey) + ':' + slug
+circleId = pubkeyId(ownerMasterPubkey) + ':' + tag
 ```
 
-El bridge cerrado liga el círculo a su **dueño**: exige que `pubkeyId(cert.iss)`
-=== `circleId.split(':')[0]`. Cada dispositivo publica con un **cap** firmado por
-el vault del dueño con scope `geo:publish` + `geo:read:<circleId>`.
+- `tag` son 16 bytes al azar: el `circleId` llega al bridge y **no lleva el nombre del
+  círculo**. Los círculos creados antes del 2026-12-23 sí lo llevan, y para quitarlo hay que
+  crear el círculo de nuevo y volver a emparejar sus dispositivos.
+- El bridge exige que `pubkeyId(cert.iss)` sea la primera parte del `circleId`.
 
-**Config de OwnTracks que `here` genera** (modo HTTP):
+| Campo de OwnTracks | Valor |
+|---|---|
+| URL | `https://geo.dotrino.com/here` |
+| username (HTTP Basic) | `circleId` |
+| password | `base64url(JSON.stringify({ cert, chain }))`: permiso + cadena de actas |
+| Encryption key | clave del círculo (solo en la config de tus propios dispositivos) |
+| tid / deviceId | del dispositivo |
 
-| Campo            | Valor                                             |
-|------------------|---------------------------------------------------|
-| URL              | `https://geo.dotrino.com/here`                   |
-| Auth             | HTTP Basic                                         |
-| username         | `circleId`                                         |
-| password         | `base64url(JSON.stringify(cert))` (cap delegado)  |
-| Encryption key   | clave del círculo (libsodium secretbox)           |
-| tid / deviceId   | del dispositivo                                    |
+El bridge guarda el último blob cifrado por miembro, con caducidad y sin historial, y contesta
+con los de los otros miembros del mismo círculo. No ve dónde estás; sí ve qué dispositivos
+comparten círculo.
 
-El bridge guarda el **último** blob por miembro (TTL + overwrite, **efímero**, sin
-historial) y responde con los blobs recientes de los **otros** miembros del
-**mismo** círculo → OwnTracks los pinta como amigos. **Jamás** broadcast, jamás
-cross-círculo, jamás acceso anónimo, jamás proximidad/descubrimiento (canal
-separado del pin-store ABIERTO de discovery — Trueque/Eco).
+## Dónde se guarda
 
-## Stack
+En el almacén del perfil (`@dotrino/store`, hilo `here.circles`). La clave del círculo, la
+clave privada de cada dispositivo y su permiso van sellados con la llave de la cuenta
+(`identity.sealContent`, `src/lib/circle-entry.js`); lo que no esté sellado se rechaza.
+Un círculo que no se puede abrir no frena a los demás: se queda guardado tal cual y la pantalla
+lo avisa.
 
-- **Vite + Vue 3** (norma del ecosistema, plantilla `gridgame`; `base: './'`).
-- **`@dotrino/identity` v0.10.0** — única fuente de identidad:
-  - `Identity.connect()` (vault iframe), `signData`, `signDelegation`,
-    `revokeDelegation`, `listDelegations`, `listContacts`.
-  - Subpath ESM puro `@dotrino/identity/capabilities`:
-    `makeDeviceKey`, `pubkeyId`.
-- **`@dotrino/support`** — moneda de soporte (§6).
-- **`@dotrino/nav`** — botón "volver" unificado.
-- **`qrcode`** — render del QR de config en el cliente (sin terceros).
-- PWA (manifest + `sw.js` + iconos), SEO/OG/JSON-LD, GoatCounter cookieless,
-  bilingüe es/en (tuteo). Ver `CONVENCIONES-APPS.md`.
+## Pendiente
 
-## TODO (cableado pendiente, fuera de este scaffold)
+- **Enviar la clave del círculo a los miembros.** `distributeCircleKey` (`src/lib/circles.js`)
+  ya la cifra para cada uno, pero no hay transporte conectado: hoy no les llega.
 
-- **Cifrado y reparto de la clave del círculo** — `src/lib/circles.js`
-  (`distributeCircleKey`): cifrar la clave con `identity.encrypt([memberEncPubkey],
-  key)` y repartirla por el **proxy** (`@dotrino/proxy-client`) o
-  por deep-link `#fragment`; no guardarla en claro. Marcado con `TODO(cifrado)`.
-- **Llamada al bridge** — `here` no la hace (OwnTracks publica). El bridge es la
-  ruta `POST /here` en `dotrino-geo` (cerrado, aditivo). Marcado
-  `TODO(bridge)`.
-- **Persistencia en el store** — `@dotrino/store` en lugar del
-  repo en memoria de `src/lib/circles.js`. Marcado `TODO(store)`.
-- **Perfil** — montar `<dotrino-profile mode="self">` con
-  `createVaultProfileProvider({ identity, reputation })`. Marcado `TODO(profile)`.
+La analítica (GoatCounter, sin cookies) solo se carga en `here.dotrino.com`
+(`src/lib/analytics.js`).
 
 ## Desarrollo
 
+Vite + Vue 3, JavaScript con JSDoc y `checkJs` estricto.
+
 ```bash
-npm install
-npm run dev      # http://localhost:3120
-npm run build    # → dist/  (lo que publica Pages)
+npm ci
+npm run dev          # http://localhost:3120
+npm run type-check
+npm test             # unitarias
+npm run test:e2e     # Playwright sin red (levanta el dev server; necesita ../dotrino-identity
+                     # y ../dotrino-store, si faltan se salta)
+npm run build        # → dist/
 ```
 
 ## Despliegue
 
-Repo en la org **`dotrino/`**, subdominio **`here.dotrino.com`** (GitHub
-Pages, deploy por **GitHub Actions** — `.github/workflows/deploy.yml`). Seguir
-`CONVENCIONES-APPS.md` §11 (push HTTPS; cname al final).
-
-## Pendiente — registro en el catálogo del ecosistema
-
-> **NO se ha registrado todavía en el catálogo** (`dotrino-home/src/App.vue`),
-> a propósito (este scaffold no toca ese repo). Para lanzar la app hay que, según
-> `CONVENCIONES-APPS.md` §11.4:
->
-> 1. Copiar `public/icon.svg` → `dotrino-home/src/assets/apps/here.svg`.
-> 2. En `dotrino-home/src/App.vue`: `import hereLogo from './assets/apps/here.svg'`
->    y añadir al array `apps`:
->    ```js
->    {
->      name: 'Here',
->      url: 'https://here.dotrino.com/',
->      logo: hereLogo,
->      repo: 'imdotrino/dotrino-here',
->      cat: 'apps',
->      desc: {
->        es: 'Ubicación familiar cifrada: círculos privados + config de OwnTracks por QR.',
->        en: 'Encrypted family location: private circles + OwnTracks config by QR.',
->      },
->      wip: true,   // mientras el bridge/cifrado estén pendientes
->    }
->    ```
-> 3. `npm run build` (verificar bundle) + push a `main`.
+`git push origin main`: la forja (`dotrino-forge`) corre `type-check` y `build`, y publica en
+`here.dotrino.com` (bloque `dotrino` de `package.json`).
 
 ---
 
-Parte del ecosistema **Dotrino**. Ko-fi:
-[ko-fi.com/dotrino](https://ko-fi.com/dotrino) ·
+Ko-fi: [ko-fi.com/dotrino](https://ko-fi.com/dotrino) ·
 Discord: [discord.gg/D648uq7cth](https://discord.gg/D648uq7cth)

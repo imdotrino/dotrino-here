@@ -57,7 +57,7 @@ export function base64std (obj) {
  * concreto dentro de un círculo.
  *
  * @param {object} p
- * @param {string} p.circleId   - pubkeyId(owner):slug
+ * @param {string} p.circleId   - pubkeyId(owner):tag
  * @param {object} p.cert       - certificado de delegación firmado por el vault (o el de demo)
  * @param {object[]|null} p.chain - cadena de actas del perfil (sin ella el bridge no puede juzgar el papel)
  * @param {string|null} p.circleKey - passphrase de cifrado del círculo (Encryption key); null si no va

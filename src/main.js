@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import '@dotrino/theme/theme.css'
 import './style.css'
+import { initAnalytics } from './lib/analytics'
 
 // La moneda de support (<dotrino-support>) y la navegación "volver"
 // (@dotrino/nav: chevron + botón físico de Android / gesto de iOS / atrás del
@@ -16,3 +17,4 @@ if ('serviceWorker' in navigator) {
 }
 
 createApp(App).mount('#app')
+initAnalytics()

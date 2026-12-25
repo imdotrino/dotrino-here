@@ -2,7 +2,7 @@
 // network-first (los deploys se ven al instante; offline cae a caché), resto
 // cache-first con refresco en segundo plano. Subir N de CACHE en cada cambio de
 // assets cacheados.
-const CACHE = 'here-v2';
+const CACHE = 'here-v3';
 const ASSETS = [
   './',
   './index.html',

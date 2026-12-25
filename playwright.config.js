@@ -3,9 +3,12 @@ import { defineConfig, devices } from '@playwright/test'
 // E2E REAL para la app "here" (Vite + Vue 3, configurador de OwnTracks).
 //
 // Levanta el dev server real ('npm run dev' → Vite en el puerto del vite.config,
-// 3120) y corre los flujos CORE contra él en un Chromium de verdad. NO mockea el
-// vault: en e2e sin sesión, id.dotrino.com cae a modo DEMO (getMyPubkey null →
-// circleId 'demo:<slug>'); los tests toleran ese modo (ver here.spec.js).
+// 3120) y corre los flujos CORE contra él en un Chromium de verdad, sin red:
+// id.dotrino.com y store.dotrino.com se sirven desde los repos hermanos (ver
+// tests/e2e/offline.js).
+
+// Las pruebas no hablan con la identidad de la máquina (el dev server hereda el entorno).
+process.env.DOTRINO_IDENTITY_SOCKET = '/nonexistent'
 
 const PORT = 3120
 const BASE_URL = `http://localhost:${PORT}`
@@ -26,8 +29,7 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'on-first-retry',
-    // El vault vive en otro origen (iframe). Sin red/sesión, su carga falla y la
-    // app entra en modo demo; le damos margen de navegación de todos modos.
+    // La identidad vive en otro origen (iframe): margen de navegación.
     navigationTimeout: 15_000,
     actionTimeout: 10_000
   },

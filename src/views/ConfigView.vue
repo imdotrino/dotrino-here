@@ -13,6 +13,7 @@ import {
   buildOwnTracksConfig, toOtrcText, toOtrcQrPayload, configSummary
 } from '@/lib/owntracks'
 import { sealerChain } from '@/lib/identity'
+import { MINE } from '@/lib/compat'
 
 const props = defineProps({
   t: { type: /** @type {import('vue').PropType<import('@/lib/i18n').Messages>} */ (Object), required: true },
@@ -83,7 +84,7 @@ async function generate () {
   if (!c || !d) return
   // El password es base64url(cert). Sin cert (demo) usamos un placeholder visible
   // para que el QR se vea; el bridge real rechazaría ese cert.
-  const cert = d.cert || { v: 1, demo: true, note: 'sin-firma' }
+  const cert = d.cert || { v: 1, demo: true, note: 'unsigned' }
   // La cadena se pide AHORA, no al emparejar: es la del acta vigente, y un papel emitido
   // contra un acta más nueva que la cadena presentada se rechaza (y con razón).
   const chain = d.cert ? await sealerChain() : null
@@ -226,5 +227,9 @@ async function copyPayload () {
 
       <p class="muted" data-testid="setup-closed" style="margin-top:12px">{{ t.setupClosed }}</p>
     </div>
+
+    <p class="muted" data-testid="app-version" style="text-align:center">
+      {{ MINE.product }} {{ MINE.version }} · {{ t.protocol }} {{ MINE.protocol }}
+    </p>
   </div>
 </template>

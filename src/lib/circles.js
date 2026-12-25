@@ -3,7 +3,12 @@
 // Un círculo es un grupo privado de ubicación. Su identidad criptográfica liga
 // el círculo a su DUEÑO (contrato del bridge cerrado en dotrino-geo):
 //
-//   circleId = pubkeyId(ownerMasterPubkey) + ':' + slug
+//   circleId = pubkeyId(ownerMasterPubkey) + ':' + tag
+//
+// `tag` es un identificador al azar (newCircleTag), NO el nombre del círculo: el circleId
+// llega al bridge, y el nombre («familia») es del usuario. Los círculos creados antes del
+// 2026-12-23 llevan ahí el nombre y siguen igual: cambiarlo dejaría sin permiso a sus
+// dispositivos, que lo tienen firmado.
 //
 // El bridge exige que cert.iss (la maestra que firmó el cap) tenga
 // pubkeyId === circleId.split(':')[0]. Así nadie puede reclamar un circleId que
@@ -28,7 +33,8 @@ import { toEntry, fromEntry } from './circle-entry.js'
 /** @typedef {{ publickey: string, encryptionPubkey?: string|null, nickname?: string }} KeyMember */
 
 /**
- * slug seguro para usar dentro del circleId (ASCII, sin ':' ni espacios).
+ * Nombre del círculo en ASCII, para el archivo .otrc y los data-testid. No va en el
+ * circleId.
  * @param {string} name
  * @returns {string}
  */
@@ -37,19 +43,28 @@ export function slugify (name) {
     .normalize('NFKD').replace(/[̀-ͯ]/g, '') // quita acentos
     .toLowerCase().trim()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'circulo'
+    .slice(0, 40) || 'circle'
 }
 
 /**
- * Deriva el circleId a partir del pubkey maestro del dueño y un slug.
- *   circleId = pubkeyId(ownerMasterPubkey) + ':' + slug
+ * Identificador opaco de un círculo nuevo: 16 bytes al azar en base64url (sin ':'). No es un
+ * hash del nombre a propósito: un nombre corto se adivina probando.
+ * @returns {string}
+ */
+export function newCircleTag () {
+  return bytesToBase64url(crypto.getRandomValues(new Uint8Array(16)))
+}
+
+/**
+ * Deriva el circleId a partir del pubkey maestro del dueño y el identificador del círculo.
+ *   circleId = pubkeyId(ownerMasterPubkey) + ':' + tag
  * @param {string} ownerMasterPubkey JWK string
- * @param {string} slug
+ * @param {string} tag el de newCircleTag
  * @returns {Promise<string>}
  */
-export async function deriveCircleId (ownerMasterPubkey, slug) {
+export async function deriveCircleId (ownerMasterPubkey, tag) {
   const ownerId = await pubkeyId(ownerMasterPubkey)
-  return `${ownerId}:${slug}`
+  return `${ownerId}:${tag}`
 }
 
 // ── Clave simétrica del círculo (OwnTracks Encryption key) ───────────────────
@@ -170,12 +185,14 @@ export async function distributeCircleKey ({ circleKey, members, identity, deliv
 //    SELLADOS con la llave de la cuenta (`sealContent`, ver circle-entry.js): los abren
 //    todos los aparatos del acta, y la bóveda los vuelve a cerrar si la llave rota;
 //  · la primera vez se traen los de localStorage, y esa copia en claro se borra;
-//  · si el almacén no abre, se DICE (`circlesStoreError`), no se sigue en silencio.
-
+//  · si el almacén no abre, se DICE (`circlesStoreError`), no se sigue en silencio;
+//  · un círculo que no se puede abrir no frena a los demás: se queda guardado tal cual
+//    (no se borra ni se reescribe) y se avisa (`circlesUnreadable`).
 
 const THREAD = 'here.circles'
 const LS_LEGACY = 'here:circles'
 const LS_IMPORTED = 'here:circles:imported'
+const LS_PENDING = 'here:circles:pending' // ids de localStorage que aún no se pudieron traer
 
 // Mapa reactivo { id: circle } (con la clave ya abierta, solo en memoria).
 /** @type {Record<string, Circle>} */
@@ -188,6 +205,8 @@ function bump () { _ver.value++ }
  * @type {import('vue').Ref<string|null>}
  */
 export const circlesStoreError = ref(null)
+/** Cuántos círculos guardados no se pudieron abrir (siguen guardados). */
+export const circlesUnreadable = ref(0)
 /** true cuando ya se cargó lo del almacén. */
 export const circlesLoaded = ref(false)
 
@@ -209,32 +228,63 @@ function openStore () {
  * Trae al almacén, una vez, los círculos que había en localStorage, y después BORRA
  * esa copia: llevaba en claro la clave del círculo y la privada de cada dispositivo, y
  * en el almacén ya están selladas. Si ya se importaron antes (versiones que no
- * borraban), se borra ahora.
+ * borraban), se borra ahora. Si alguno no se puede traer, la copia se queda sin tocar y
+ * solo ese se reintenta en el siguiente arranque (los demás no, para que uno quitado
+ * después no vuelva).
  * @param {Identity} identity
  * @param {Store} store
+ * @returns {Promise<number>} cuántos no se pudieron traer
  */
 async function importLegacy (identity, store) {
   /** @type {string|null} */
   let raw = null
   /** @type {string|null} */
   let imported = null
-  try { imported = localStorage.getItem(LS_IMPORTED); raw = localStorage.getItem(LS_LEGACY) } catch (_) { return }
-  if (raw == null) return
-  if (!imported) {
+  /** @type {string|null} */
+  let pending = null
+  try {
+    imported = localStorage.getItem(LS_IMPORTED)
+    raw = localStorage.getItem(LS_LEGACY)
+    pending = localStorage.getItem(LS_PENDING)
+  } catch (_) { return 0 }
+  if (raw == null) return 0
+  if (!imported || pending) {
     /** @type {Record<string, Circle|null>} */
     let legacy
-    try { legacy = JSON.parse(raw) || {} } catch (e) {
+    /** @type {Set<string>|null} */
+    let only
+    try {
+      legacy = JSON.parse(raw) || {}
+      only = pending ? new Set(JSON.parse(pending)) : null
+    } catch (e) {
       // Ilegible: no se importa ni se borra (se dice, por si hay que rescatarlo a mano).
       console.error('[here] legacy circles unreadable; left in localStorage:', e)
-      return
+      return 1
     }
-    const ya = new Set((await store.listThread(THREAD)).map((e) => e.id))
-    for (const c of Object.values(legacy)) {
-      if (c && c.id && !ya.has(c.id)) await store.appendMessage(THREAD, await toEntry(identity, c))
+    const existingIds = new Set((await store.listThread(THREAD)).map((e) => e.id))
+    /** @type {string[]} */
+    const failed = []
+    for (const [key, c] of Object.entries(legacy)) {
+      if (!c || (only && !only.has(key)) || existingIds.has(c.id)) continue
+      /** @type {CircleEntry} */
+      let entry
+      try {
+        if (!c.id) throw new Error('missing id')
+        entry = await toEntry(identity, c)
+      } catch (e) {
+        console.error(`[here] legacy circle ${key} unreadable; left in localStorage:`, e)
+        failed.push(key)
+        continue
+      }
+      await store.appendMessage(THREAD, entry)
     }
+    if (failed.length) localStorage.setItem(LS_PENDING, JSON.stringify(failed))
+    else localStorage.removeItem(LS_PENDING)
     localStorage.setItem(LS_IMPORTED, String(Date.now()))
+    if (failed.length) return failed.length
   }
   localStorage.removeItem(LS_LEGACY)
+  return 0
 }
 
 /**
@@ -244,19 +294,22 @@ async function importLegacy (identity, store) {
 export async function loadCircles () {
   try {
     const { identity, store } = await openStore()
-    await importLegacy(identity, store)
+    let unreadable = await importLegacy(identity, store)
     const entries = await store.listThread(THREAD)
     for (const e of /** @type {CircleEntry[]} */ (entries)) {
-      if (!e || !e.circle) continue
-      const { circle, legacy } = await fromEntry(identity, e)
-      // Lo que ya está en memoria se creó o cambió mientras se cargaba (y se está
-      // guardando): es más nuevo que lo leído, así que no se pisa. Borrar el mapa
-      // aquí hacía desaparecer el círculo recién creado.
-      if (!(e.id in _map)) _map[e.id] = circle
-      // MIGRACIÓN (caduca 2026-12-15, circle-entry.js): lo que estaba en claro se
-      // vuelve a guardar sellado ahora mismo.
-      if (legacy) await store.appendMessage(THREAD, await toEntry(identity, circle))
+      if (!e) continue
+      try {
+        const circle = await fromEntry(identity, e)
+        // Lo que ya está en memoria se creó o cambió mientras se cargaba (y se está
+        // guardando): es más nuevo que lo leído, así que no se pisa. Borrar el mapa
+        // aquí hacía desaparecer el círculo recién creado.
+        if (!(e.id in _map)) _map[e.id] = circle
+      } catch (err) {
+        console.error(`[here] circle ${e.id} unreadable; left in the store:`, err)
+        unreadable++
+      }
     }
+    circlesUnreadable.value = unreadable
     circlesStoreError.value = null
   } catch (e) {
     console.error('[here] circles store unavailable:', e)

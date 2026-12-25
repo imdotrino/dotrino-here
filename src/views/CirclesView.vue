@@ -1,12 +1,12 @@
 <script setup>
 // Pantalla CÍRCULOS — listar / crear, agregar miembros desde los contactos del
-// vault. ESQUELETO: la persistencia real (store) y el reparto cifrado de la
-// clave del círculo quedan como TODO.
+// vault. Los círculos se guardan en el almacén del perfil (lib/circles.js). La clave del
+// círculo se cifra para cada miembro, pero todavía NO se le envía (distributeCircleKey).
 import { ref, computed } from 'vue'
 import { listVaultContacts, getMyPubkey, getIdentity, initIdentity } from '@/lib/identity'
 import {
-  slugify, deriveCircleId, generateCircleKey, distributeCircleKey,
-  circlesList, saveCircle, deleteCircle, circlesStoreError
+  slugify, newCircleTag, deriveCircleId, generateCircleKey, distributeCircleKey,
+  circlesList, saveCircle, deleteCircle, circlesStoreError, circlesUnreadable
 } from '@/lib/circles'
 
 const props = defineProps({
@@ -34,10 +34,11 @@ async function createCircle () {
   await initIdentity()
   const owner = getMyPubkey()
   const slug = slugify(name)
+  const tag = newCircleTag()   // al azar: el nombre no va en el circleId, que llega al bridge
   // Sin vault → owner desconocido: usamos un placeholder local (modo demo). El
   // circleId real se liga al pubkey maestro cuando hay identidad.
   const ownerKey = owner || 'demo-owner'
-  const id = owner ? await deriveCircleId(owner, slug) : `demo:${slug}`
+  const id = owner ? await deriveCircleId(owner, tag) : `demo:${tag}`
   const circle = {
     id, slug, name,
     ownerPubkey: ownerKey,
@@ -126,6 +127,9 @@ function removeMember (circle, pubkey) {
     <div class="card">
       <h2>{{ t.circlesTitle }}</h2>
       <div v-if="circlesStoreError" class="banner warn" role="alert" data-testid="circles-store-error">{{ t.circlesStoreError }}</div>
+      <div v-if="circlesUnreadable" class="banner warn" role="alert" data-testid="circles-unreadable">
+        {{ circlesUnreadable === 1 ? t.circleUnreadable : t.circlesUnreadable.replace('{n}', String(circlesUnreadable)) }}
+      </div>
       <p class="muted">{{ t.intro }}</p>
 
       <div class="row wrap" style="margin-top:10px">
@@ -137,7 +141,7 @@ function removeMember (circle, pubkey) {
       </div>
     </div>
 
-    <p v-if="circles.length === 0" class="muted">{{ t.circlesEmpty }}</p>
+    <p v-if="circles.length === 0 && !circlesUnreadable" class="muted">{{ t.circlesEmpty }}</p>
 
     <div v-for="c in circles" :key="c.id" class="card" :data-circle-id="c.id">
       <div class="row">
@@ -157,7 +161,7 @@ function removeMember (circle, pubkey) {
         <div class="mono" :data-testid="`key-${c.slug}`">{{ c.key }}</div>
         <p class="muted" style="margin:6px 0 8px">{{ t.circleKeyHint }}</p>
         <button class="ghost" @click="regenKey(c)">{{ t.regenKey }}</button>
-        <!-- TODO(cifrado): repartir la clave a cada miembro con identity.encrypt + proxy. -->
+        <!-- TODO(transporte): enviar a cada miembro la clave ya cifrada (distributeCircleKey). -->
       </div>
 
       <!-- Miembros -->

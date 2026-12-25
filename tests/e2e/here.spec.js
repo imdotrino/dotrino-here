@@ -1,12 +1,13 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, siblingsPresent } from './offline.js'
 
-// ── E2E REAL de "here" (configurador de OwnTracks) ───────────────────────────
+// ── E2E de "here" (configurador de OwnTracks) ────────────────────────────────
 //
 // Corre contra el dev server de Vite (ver playwright.config.js) en un Chromium
-// de verdad. NO mockea nada: la identidad id.dotrino.com se carga en un iframe y,
-// sin bóveda, este navegador hace de bóveda (circleId = pubkeyId:<slug>). Si la
-// identidad no responde, la app cae a modo DEMO (circleId 'demo:<slug>'); los tests
-// aceptan los dos casos.
+// de verdad y sin red (ver offline.js): la identidad y el almacén son los de los
+// repos hermanos. La identidad se carga en un iframe y, sin bóveda, este
+// navegador hace de bóveda (circleId = pubkeyId:<tag>). Si la identidad no
+// responde, la app cae a modo DEMO (circleId 'demo:<tag>'); los tests aceptan
+// los dos casos.
 //
 // Estos tests EJERCITAN los flujos CORE de verdad (crear círculo + persistencia,
 // parear dispositivo + persistencia, generar config con QR/summary, guía de
@@ -34,7 +35,7 @@ async function resetApp (page) {
 
 /**
  * Crea un círculo desde la pestaña Círculos y espera a que su tarjeta aparezca.
- * Devuelve el circleId real (sea 'demo:<slug>' o pubkeyId:<slug>).
+ * Devuelve el circleId real (sea 'demo:<tag>' o pubkeyId:<tag>).
  */
 async function createCircle (page, name) {
   await page.getByTestId('tab-circles').click()
@@ -52,9 +53,17 @@ async function createCircle (page, name) {
   return id
 }
 
+test.skip(!siblingsPresent, 'needs ../dotrino-identity and ../dotrino-store')
+
 test.describe('here — flujos core', () => {
   test.beforeEach(async ({ page }) => {
     await resetApp(page)
+  })
+
+  test('enseña su versión y en desarrollo no pide la analítica', async ({ page }) => {
+    await page.getByTestId('tab-config').click()
+    await expect(page.getByTestId('app-version')).toHaveText('here 0.0.0 · protocolo 1')
+    await expect(page.locator('script[src*="goat"]')).toHaveCount(0)
   })
 
   // (6) Modo demo (sin vault) no rompe: la app arranca, muestra las tabs y la
@@ -119,10 +128,13 @@ test.describe('here — flujos core', () => {
     const card = page.locator(`[data-circle-id="${id}"]`)
     await expect(card).toContainText(name)
     // Hay una clave del círculo no vacía (data-testid key-<slug>).
-    const slug = id.includes(':') ? id.split(':').pop() : id
-    const keyEl = page.getByTestId(`key-${slug}`)
+    const keyEl = card.getByTestId('key-familia-e2e')
     await expect(keyEl).toBeVisible()
     await expect(keyEl).not.toBeEmpty()
+
+    // El circleId llega al bridge: no puede llevar el nombre del círculo.
+    expect(id.split(':')[1]).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(id).not.toContain('familia')
 
     // RECARGA: el círculo SIGUE (no se evapora).
     await page.reload()
